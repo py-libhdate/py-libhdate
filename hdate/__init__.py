@@ -10,5 +10,15 @@ from hdate.hebrew_date import HebrewDate, Months
 from hdate.holidays import HolidayTypes
 from hdate.location import Location
 from hdate.zmanim import Zmanim
+from hdate.zmanim_config import MeasurementType, ZmanBaseConfig
 
-__all__ = ["HDateInfo", "Zmanim", "HebrewDate", "Months", "Location", "HolidayTypes"]
+__all__ = [
+    "HDateInfo",
+    "Zmanim",
+    "ZmanBaseConfig",
+    "MeasurementType",
+    "HebrewDate",
+    "Months",
+    "Location",
+    "HolidayTypes",
+]

@@ -8,6 +8,7 @@ of the Jewish calendrical times for a given location
 import datetime as dt
 import logging
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import cast
@@ -16,6 +17,11 @@ from hdate.hebrew_date import is_shabbat
 from hdate.holidays import is_yom_tov
 from hdate.location import Location
 from hdate.translator import TranslatorMixin
+from hdate.zmanim_config import (
+    DEFAULT_ZMANIM_CONFIGS,
+    MeasurementType,
+    ZmanBaseConfig,
+)
 
 try:
     import astral
@@ -36,6 +42,7 @@ class Zman(TranslatorMixin):
     minutes: float
     date: dt.date
     timezone: dt.tzinfo
+    custom_description: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         basetime = dt.datetime.combine(self.date, dt.time()).replace(
@@ -48,7 +55,11 @@ class Zman(TranslatorMixin):
     @property
     def description(self) -> str:
         """Return a description of this time, including the local time of day."""
-        template = self.get_translation(f"{self.name}_description")
+        template = (
+            self.custom_description
+            if self.custom_description is not None
+            else self.get_translation(f"{self.name}_description")
+        )
         return template.format(time=self.local.strftime("%H:%M"))
 
 
@@ -69,15 +80,29 @@ class Zmanim(TranslatorMixin):  # pylint: disable=too-many-instance-attributes
     location: Location = field(default_factory=Location)
     candle_lighting_offset: int = 18
     havdalah_offset: int = 0
+    havdalah_config: ZmanBaseConfig | None = None
+    custom_zmanim: Sequence[ZmanBaseConfig] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.date, dt.date):
             raise TypeError("date has to be of type datetime.date")
+        if self.havdalah_config is not None and self.havdalah_offset != 0:
+            raise ValueError("Cannot specify both havdalah_offset and havdalah_config")
         tomorrow = self.date + dt.timedelta(days=1)
         self._today_is_shabbat = is_shabbat(self.date)
         self._tomorrow_is_shabbat = is_shabbat(tomorrow)
         self._today_is_yom_tov = is_yom_tov(self.date, self.location.diaspora)
         self._tomorrow_is_yom_tov = is_yom_tov(tomorrow, self.location.diaspora)
+        self._zman_configs: dict[str, ZmanBaseConfig] = {
+            cfg.name: cfg for cfg in DEFAULT_ZMANIM_CONFIGS
+        }
+        for cfg in self.custom_zmanim:
+            self.register_zman(cfg)
+
+    def register_zman(self, config: ZmanBaseConfig) -> None:
+        """Register a new zman configuration or override an existing one."""
+        self._zman_configs[config.name] = config
+        self.__dict__.pop("zmanim", None)
 
     def __str__(self) -> str:
         return "\n".join(
@@ -92,10 +117,12 @@ class Zmanim(TranslatorMixin):  # pylint: disable=too-many-instance-attributes
     def __dir__(self) -> list[str]:
         return [*super().__dir__(), *self.zmanim.keys()]
 
-    def _make_zman(self, name: str, minutes: float) -> Zman:
+    def _make_zman(
+        self, name: str, minutes: float, custom_description: str | None = None
+    ) -> Zman:
         """Build a Zman for the given name and minutes-from-midnight offset."""
         timezone = cast(dt.tzinfo, self.location.timezone)
-        return Zman(name, minutes, self.date, timezone)
+        return Zman(name, minutes, self.date, timezone, custom_description)
 
     @property
     def candle_lighting_obj(self) -> Zman | None:
@@ -128,6 +155,9 @@ class Zmanim(TranslatorMixin):  # pylint: disable=too-many-instance-attributes
     @property
     def _havdalah_minutes(self) -> float:
         """Compute the havdalah minutes-from-midnight offset based on settings."""
+        if self.havdalah_config is not None:
+            resolved = {key: zman.minutes for key, zman in self.zmanim.items()}
+            return self._compute_config_minutes(self.havdalah_config, resolved)
         if self.havdalah_offset == 0:
             return self.tset_hakohavim_shabbat.minutes
         # Otherwise, use the offset.
@@ -332,51 +362,110 @@ class Zmanim(TranslatorMixin):  # pylint: disable=too-many-instance-attributes
         except ValueError:
             return self._get_utc_sun_time_deg(legacy_deg)[0 if rising else 1]
 
+    def _get_sun_transit(self, zenith: float, rising: bool) -> float:
+        """Return UTC minutes offset for a solar zenith angle."""
+        if _USE_ASTRAL:
+            return self._get_transit_or_legacy(zenith, zenith, rising)
+        return self._get_utc_sun_time_deg(zenith)[0 if rising else 1]
+
+    def _compute_solar_anchors(self) -> tuple[float, float, float]:
+        """Compute sunrise, sunset, and midday in UTC minutes."""
+        if _USE_ASTRAL:
+            sunrise = float(
+                self._get_transit_or_legacy(
+                    90.0 + astral.sun.SUN_APPARENT_RADIUS, 90.833, True
+                )
+            )
+            sunset = float(
+                self._get_transit_or_legacy(
+                    90.0 + astral.sun.SUN_APPARENT_RADIUS, 90.833, False
+                )
+            )
+        else:
+            raw_sunrise, raw_sunset = self._get_utc_sun_time_deg(90.833)
+            sunrise, sunset = float(raw_sunrise), float(raw_sunset)
+        midday = (sunset + sunrise) / 2.0
+        return sunrise, sunset, midday
+
+    def _compute_config_minutes(
+        self,
+        config: ZmanBaseConfig,
+        resolved: dict[str, float],
+        anchors: tuple[float, float, float] | None = None,
+    ) -> float:
+        """Compute UTC minutes for a single ZmanBaseConfig given resolved times."""
+        if anchors is None:
+            sunrise = resolved["netz_hachama"]
+            sunset = resolved["shkia"]
+            midday = resolved["chatzot_hayom"]
+        else:
+            sunrise, sunset, midday = anchors
+
+        if config.measurement_type is MeasurementType.SOLAR_EVENT:
+            anchor_map = {
+                "sunrise": sunrise,
+                "sunset": sunset,
+                "midday": midday,
+            }
+            return anchor_map[config.reference]
+
+        if config.measurement_type is MeasurementType.DEGREES:
+            return self._get_sun_transit(90.0 + config.value, config.is_rising)
+
+        ref = config.canonical_reference
+        if ref not in resolved:
+            raise ValueError(
+                f"Unknown reference {config.reference!r} for zman {config.name!r}"
+            )
+
+        if config.measurement_type is MeasurementType.FIXED_MINUTES:
+            return resolved[ref] + config.value
+
+        if ref == "alot_hashachar":
+            sun_hour = (midday - resolved["alot_hashachar"]) / 6.0
+        else:
+            sun_hour = (sunset - sunrise) / 12.0
+
+        if config.measurement_type is MeasurementType.PROPORTIONAL_HOURS:
+            return resolved[ref] + config.value * sun_hour
+
+        return resolved[ref] + config.value * sun_hour / 60.0
+
     @cached_property
     def zmanim(self) -> dict[str, Zman]:
-        """Return a list of Jewish times for the given location."""
-        if _USE_ASTRAL:
-            sunrise = self._get_transit_or_legacy(
-                90.0 + astral.sun.SUN_APPARENT_RADIUS, 90.833, True
-            )
-            sunset = self._get_transit_or_legacy(
-                90.0 + astral.sun.SUN_APPARENT_RADIUS, 90.833, False
-            )
-            first_light = self._get_transit_or_legacy(106.1, 106.1, True)
-            talit = self._get_transit_or_legacy(101.0, 101.0, True)
-            first_stars = self._get_transit_or_legacy(96.45, 96.45, False)
-            three_stars = self._get_transit_or_legacy(98.5, 98.5, False)
-        else:
-            sunrise, sunset = self._get_utc_sun_time_deg(90.833)
-            first_light, _ = self._get_utc_sun_time_deg(106.1)
-            talit, _ = self._get_utc_sun_time_deg(101.0)
-            _, first_stars = self._get_utc_sun_time_deg(96.45)
-            _, three_stars = self._get_utc_sun_time_deg(98.5)
+        """Return a dict of Jewish times for the given location."""
+        anchors = self._compute_solar_anchors()
+        resolved: dict[str, float] = {}
+        pending = list(self._zman_configs.values())
 
-        # shaa zmanit by gara, 1/12 of light time
-        sun_hour = (sunset - sunrise) / 12
-        midday = (sunset + sunrise) / 2
-        mga_sunhour = (midday - first_light) / 6
+        while pending:
+            next_pending: list[ZmanBaseConfig] = []
+            progressed = False
+            for config in pending:
+                if config.measurement_type in (
+                    MeasurementType.SOLAR_EVENT,
+                    MeasurementType.DEGREES,
+                ):
+                    resolved[config.name] = self._compute_config_minutes(
+                        config, resolved, anchors
+                    )
+                    progressed = True
+                elif config.canonical_reference in resolved:
+                    resolved[config.name] = self._compute_config_minutes(
+                        config, resolved, anchors
+                    )
+                    progressed = True
+                else:
+                    next_pending.append(config)
 
-        _zmanim = {
-            "alot_hashachar": first_light,
-            "talit_and_tefillin": talit,
-            "netz_hachama": sunrise,
-            "sof_zman_shema_mga": first_light + mga_sunhour * 3.0,
-            "sof_zman_shema_gra": sunrise + sun_hour * 3.0,
-            "sof_zman_tfilla_mga": first_light + mga_sunhour * 4.0,
-            "sof_zman_tfilla_gra": sunrise + sun_hour * 4.0,
-            "chatzot_hayom": midday,
-            "mincha_gedola": sunrise + 6.5 * sun_hour,
-            "mincha_gedola_30min": midday + 30,
-            "mincha_ketana": sunrise + 9.5 * sun_hour,
-            "plag_hamincha": sunset - 1.25 * sun_hour,
-            "shkia": sunset,
-            "tset_hakohavim_tsom": first_stars,
-            "tset_hakohavim_shabbat": three_stars,
-            "tset_hakohavim": sunset + 18.0 * sun_hour / 60.0,
-            "tset_hakohavim_rabeinu_tam": sunset + sun_hour * 1.2,
-            "chatzot_halayla": midday + 12 * 60.0,
+            if not progressed:
+                unresolved = ", ".join(cfg.name for cfg in next_pending)
+                raise ValueError(
+                    f"Unresolvable or cyclic zman references: {unresolved}"
+                )
+            pending = next_pending
+
+        return {
+            name: self._make_zman(name, resolved[name], config.description)
+            for name, config in self._zman_configs.items()
         }
-
-        return {key: self._make_zman(key, time) for key, time in _zmanim.items()}

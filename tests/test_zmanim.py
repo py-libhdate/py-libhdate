@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 from hypothesis import given, strategies
 
-from hdate import Zmanim
+from hdate import MeasurementType, ZmanBaseConfig, Zmanim
 from hdate.location import Location
 from hdate.translator import Language, set_language
 
@@ -355,3 +355,229 @@ def test_havdalah_obj(now: dt.datetime, offset: int, location: Location) -> None
         assert obj.name == "havdalah"
         assert obj.local == zmanim.havdalah
         assert str(obj) == "Havdalah"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {
+            "name": "",
+            "measurement_type": MeasurementType.DEGREES,
+            "value": 7.083,
+            "reference": "shkia",
+        },
+        {
+            "name": "bad_solar",
+            "measurement_type": MeasurementType.SOLAR_EVENT,
+            "reference": "other",
+        },
+        {
+            "name": "bad_deg_ref",
+            "measurement_type": MeasurementType.DEGREES,
+            "value": 7.083,
+            "reference": "midday",
+        },
+        {
+            "name": "bad_deg_zero",
+            "measurement_type": MeasurementType.DEGREES,
+            "value": 0.0,
+            "reference": "shkia",
+        },
+        {
+            "name": "bad_deg_high",
+            "measurement_type": MeasurementType.DEGREES,
+            "value": 90.0,
+            "reference": "shkia",
+        },
+        {
+            "name": "bad_ref",
+            "measurement_type": MeasurementType.FIXED_MINUTES,
+            "value": 10.0,
+            "reference": "",
+        },
+    ],
+)
+def test_zman_base_config_validation(kwargs: dict[str, object]) -> None:
+    """Invalid ZmanBaseConfig parameters raise ValueError."""
+    with pytest.raises(ValueError):
+        ZmanBaseConfig(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("location", ["New York"], indirect=True)
+def test_register_custom_zman_degrees(location: Location) -> None:
+    """Registering a 7.083-degree tzeit zman exposes it via dict, attr, and dir."""
+    zmanim = Zmanim(date=dt.date(2027, 1, 2), location=location)
+    custom = ZmanBaseConfig(
+        name="tset_hakohavim_7_083",
+        measurement_type=MeasurementType.DEGREES,
+        value=7.083,
+        reference="sunset",
+        description="Nightfall (7.083 deg): {time}",
+    )
+    zmanim.register_zman(custom)
+
+    assert "tset_hakohavim_7_083" in dir(zmanim)
+    tzeit = zmanim.tset_hakohavim_7_083
+    assert (
+        zmanim.tset_hakohavim_tsom.local
+        < tzeit.local
+        < zmanim.tset_hakohavim_shabbat.local
+    )
+    assert (
+        tzeit.description == f"Nightfall (7.083 deg): {tzeit.local.strftime('%H:%M')}"
+    )
+
+
+@pytest.mark.parametrize("location", ["New York"], indirect=True)
+def test_register_custom_morning_and_chained_zmanim(location: Location) -> None:
+    """Support rising degrees, aliases, and chained custom zman references."""
+    alot_19_8 = ZmanBaseConfig(
+        name="alot_19_8",
+        measurement_type=MeasurementType.DEGREES,
+        value=19.8,
+        reference="sunrise",
+        description="Alot 19.8 deg",
+    )
+    ten_after_alot = ZmanBaseConfig(
+        name="after_alot_19_8",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=10.0,
+        reference="alot_19_8",
+    )
+    zmanim = Zmanim(
+        date=dt.date(2027, 1, 2),
+        location=location,
+        custom_zmanim=(ten_after_alot, alot_19_8),
+    )
+
+    assert zmanim.alot_19_8.local < zmanim.alot_hashachar.local
+    assert zmanim.alot_19_8.description == "Alot 19.8 deg"
+    assert zmanim.after_alot_19_8.local == zmanim.alot_19_8.local + dt.timedelta(
+        minutes=10
+    )
+
+
+@pytest.mark.parametrize("location", ["New York"], indirect=True)
+def test_register_zman_override_invalidates_cache_and_cascades(
+    location: Location,
+) -> None:
+    """Overriding an existing zman invalidates cache and updates dependents."""
+    zmanim = Zmanim(date=dt.date(2027, 1, 2), location=location)
+    original_shema_mga = zmanim.sof_zman_shema_mga.local
+    original_havdalah = zmanim.havdalah
+    assert original_havdalah is not None
+
+    zmanim.register_zman(
+        ZmanBaseConfig(
+            name="alot_hashachar",
+            measurement_type=MeasurementType.FIXED_MINUTES,
+            value=-72.0,
+            reference="netz_hachama",
+        )
+    )
+    zmanim.register_zman(
+        ZmanBaseConfig(
+            name="tset_hakohavim_shabbat",
+            measurement_type=MeasurementType.DEGREES,
+            value=7.083,
+            reference="shkia",
+        )
+    )
+
+    assert zmanim.sof_zman_shema_mga.local != original_shema_mga
+    assert zmanim.havdalah is not None
+    assert zmanim.havdalah < original_havdalah
+    assert zmanim.havdalah == zmanim.tset_hakohavim_shabbat.local
+
+
+@pytest.mark.parametrize("location", ["New York"], indirect=True)
+def test_havdalah_config_degrees_and_yom_tov(location: Location) -> None:
+    """havdalah_config drives havdalah, issur_melacha, and 2nd-night Yom Tov candles."""
+    cfg_7_083 = ZmanBaseConfig(
+        name="havdalah_7_083",
+        measurement_type=MeasurementType.DEGREES,
+        value=7.083,
+        reference="shkia",
+    )
+    default_shabbat = Zmanim(date=dt.date(2027, 1, 2), location=location)
+    custom_shabbat = Zmanim(
+        date=dt.date(2027, 1, 2), location=location, havdalah_config=cfg_7_083
+    )
+
+    assert default_shabbat.havdalah is not None
+    assert custom_shabbat.havdalah is not None
+    assert custom_shabbat.havdalah < default_shabbat.havdalah
+    # Between 7.083 deg and 8.5 deg, issur melacha has ended for custom_shabbat only.
+    midpoint = custom_shabbat.havdalah + dt.timedelta(minutes=1)
+    assert not custom_shabbat.issur_melacha_in_effect(midpoint)
+    assert custom_shabbat.motzei_shabbat_chag(midpoint)
+    assert default_shabbat.issur_melacha_in_effect(midpoint)
+
+    # First day of Rosh Hashanah (2018-09-10):
+    # second-night candle lighting uses havdalah time.
+    yt_default = Zmanim(date=dt.date(2018, 9, 10), location=location)
+    yt_custom = Zmanim(
+        date=dt.date(2018, 9, 10), location=location, havdalah_config=cfg_7_083
+    )
+    assert yt_default.candle_lighting is not None
+    assert yt_custom.candle_lighting is not None
+    assert yt_custom.candle_lighting < yt_default.candle_lighting
+
+
+@pytest.mark.parametrize("location", ["New York"], indirect=True)
+def test_havdalah_config_fixed_minutes_and_errors(location: Location) -> None:
+    """havdalah_config supports fixed minutes and rejects invalid combinations."""
+    fixed_cfg = ZmanBaseConfig(
+        name="havdalah_42",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=42.0,
+        reference="shkia",
+    )
+    by_offset = Zmanim(date=dt.date(2027, 1, 2), location=location, havdalah_offset=42)
+    by_config = Zmanim(
+        date=dt.date(2027, 1, 2), location=location, havdalah_config=fixed_cfg
+    )
+    assert by_config.havdalah == by_offset.havdalah
+
+    with pytest.raises(ValueError, match="Cannot specify both"):
+        Zmanim(
+            date=dt.date(2027, 1, 2),
+            location=location,
+            havdalah_offset=42,
+            havdalah_config=fixed_cfg,
+        )
+
+    bad_havdalah = ZmanBaseConfig(
+        name="bad_havdalah",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=10.0,
+        reference="nonexistent",
+    )
+    with pytest.raises(ValueError, match="Unknown reference"):
+        _ = Zmanim(
+            date=dt.date(2027, 1, 2), location=location, havdalah_config=bad_havdalah
+        ).havdalah
+
+
+@pytest.mark.parametrize("location", ["New York"], indirect=True)
+def test_register_zman_unresolvable_reference_raises(location: Location) -> None:
+    """Cyclic or unknown references in registered zmanim raise ValueError."""
+    zmanim = Zmanim(date=dt.date(2027, 1, 2), location=location)
+    zmanim.register_zman(
+        ZmanBaseConfig(
+            name="a",
+            measurement_type=MeasurementType.FIXED_MINUTES,
+            value=5.0,
+            reference="b",
+        )
+    )
+    zmanim.register_zman(
+        ZmanBaseConfig(
+            name="b",
+            measurement_type=MeasurementType.FIXED_MINUTES,
+            value=5.0,
+            reference="a",
+        )
+    )
+    with pytest.raises(ValueError, match="Unresolvable or cyclic"):
+        _ = zmanim.zmanim
