@@ -141,3 +141,65 @@ objects is provided. Here to, we can filter based on ``HolidayTypes``.
     30 Av 5785: Rosh Chodesh
     1 Elul 5785: Rosh Chodesh
     29 Elul 5785: Erev Rosh Hashana
+
+******************
+Customizing Zmanim
+******************
+
+``Zmanim`` supports customizing individual halachic times and Havdalah via
+:class:`~hdate.ZmanBaseConfig` and :class:`~hdate.ZmanPresets`.
+
+Using built-in presets
+----------------------
+
+Built-in presets cover common opinions for *Alot HaShachar*, *Misheyakir*, and
+*Tzeit HaKochavim* (including 7.083°, 8.5°, fixed minute offsets, and Rabbeinu Tam).
+
+Pass a preset to ``havdalah_config``, ``custom_zmanim``, or :meth:`~hdate.Zmanim.register_zman`:
+
+.. code:: python
+
+    >>> import datetime as dt
+    >>> from hdate import Location, Zmanim, ZmanPresets
+    >>> nyc = Location("New York", 40.7128, -74.0060, "America/New_York", 0, True)
+    >>> default_shabbat = Zmanim(dt.date(2027, 1, 2), nyc)
+    >>> custom_shabbat = Zmanim(
+    ...     dt.date(2027, 1, 2),
+    ...     nyc,
+    ...     havdalah_config=ZmanPresets.TZEIT_7_083_DEGREES,
+    ... )
+    >>> custom_shabbat.havdalah < default_shabbat.havdalah
+    True
+
+Discover available presets programmatically with ``ZmanPresets.all()`` or
+``ZmanPresets.for_zman(name)``:
+
+.. code:: python
+
+    >>> "tzeit_7_083_degrees" in ZmanPresets.for_zman("tset_hakohavim_shabbat")
+    True
+
+Registering custom zmanim
+-------------------------
+
+Define any custom zman using :class:`~hdate.ZmanBaseConfig` and
+:class:`~hdate.MeasurementType` (``DEGREES``, ``FIXED_MINUTES``,
+``PROPORTIONAL_HOURS``, or ``PROPORTIONAL_MINUTES``), and register it with
+:meth:`~hdate.Zmanim.register_zman`. Registering a config with an existing
+zman name overrides it and automatically updates dependent zmanim:
+
+.. code:: python
+
+    >>> from hdate import MeasurementType, ZmanBaseConfig
+    >>> zmanim = Zmanim(dt.date(2027, 1, 2), nyc)
+    >>> zmanim.register_zman(
+    ...     ZmanBaseConfig(
+    ...         name="tzeit_3_medium_stars",
+    ...         measurement_type=MeasurementType.DEGREES,
+    ...         value=7.083,
+    ...         reference="shkia",
+    ...         description="Nightfall (7.083 degrees): {time}",
+    ...     )
+    ... )
+    >>> zmanim.tset_hakohavim_tsom.local < zmanim.tzeit_3_medium_stars.local < zmanim.tset_hakohavim_shabbat.local
+    True

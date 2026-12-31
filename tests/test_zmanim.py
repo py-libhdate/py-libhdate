@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 from hypothesis import given, strategies
 
-from hdate import MeasurementType, ZmanBaseConfig, Zmanim
+from hdate import MeasurementType, ZmanBaseConfig, Zmanim, ZmanPresets
 from hdate.location import Location
 from hdate.translator import Language, set_language
 
@@ -581,3 +581,34 @@ def test_register_zman_unresolvable_reference_raises(location: Location) -> None
     )
     with pytest.raises(ValueError, match="Unresolvable or cyclic"):
         _ = zmanim.zmanim
+
+
+@pytest.mark.parametrize("location", ["New York"], indirect=True)
+def test_zman_presets_discovery_and_usage(location: Location) -> None:
+    """Built-in ZmanPresets can be discovered and applied to Zmanim."""
+    all_presets = ZmanPresets.all()
+    assert "tzeit_7_083_degrees" in all_presets
+    assert "alot_72_minutes" in all_presets
+
+    shabbat_presets = ZmanPresets.for_zman("tset_hakohavim_shabbat")
+    assert set(shabbat_presets) >= {
+        "tzeit_7_083_degrees",
+        "tzeit_8_5_degrees",
+        "tzeit_42_minutes",
+        "tzeit_72_minutes",
+        "tzeit_rabeinu_tam",
+    }
+    assert all(cfg.name == "tset_hakohavim_shabbat" for cfg in shabbat_presets.values())
+
+    zmanim = Zmanim(
+        date=dt.date(2027, 1, 2),
+        location=location,
+        custom_zmanim=(ZmanPresets.TZEIT_7_083_DEGREES,),
+    )
+    by_havdalah_cfg = Zmanim(
+        date=dt.date(2027, 1, 2),
+        location=location,
+        havdalah_config=ZmanPresets.TZEIT_7_083_DEGREES,
+    )
+    assert zmanim.havdalah == by_havdalah_cfg.havdalah
+    assert zmanim.tset_hakohavim_shabbat.local == by_havdalah_cfg.havdalah

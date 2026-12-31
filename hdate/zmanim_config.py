@@ -68,19 +68,136 @@ class ZmanBaseConfig:
         return self.reference in ("sunrise", "netz_hachama")
 
 
-DEFAULT_ZMANIM_CONFIGS: tuple[ZmanBaseConfig, ...] = (
-    ZmanBaseConfig(
+class ZmanPresets:
+    """Built-in halachic zmanim calculation presets.
+
+    Each preset is a :class:`ZmanBaseConfig` targeting a standard zman name.
+    Pass a preset to :meth:`Zmanim.register_zman`, ``custom_zmanim``, or
+    ``havdalah_config`` to override the default calculation for that zman.
+    """
+
+    # Alot HaShachar (dawn)
+    ALOT_16_1_DEGREES = ZmanBaseConfig(
         name="alot_hashachar",
         measurement_type=MeasurementType.DEGREES,
         value=16.1,
         reference="netz_hachama",
-    ),
-    ZmanBaseConfig(
+    )
+    ALOT_18_DEGREES = ZmanBaseConfig(
+        name="alot_hashachar",
+        measurement_type=MeasurementType.DEGREES,
+        value=18.0,
+        reference="netz_hachama",
+    )
+    ALOT_19_8_DEGREES = ZmanBaseConfig(
+        name="alot_hashachar",
+        measurement_type=MeasurementType.DEGREES,
+        value=19.8,
+        reference="netz_hachama",
+    )
+    ALOT_72_MINUTES = ZmanBaseConfig(
+        name="alot_hashachar",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=-72.0,
+        reference="netz_hachama",
+    )
+    ALOT_90_MINUTES = ZmanBaseConfig(
+        name="alot_hashachar",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=-90.0,
+        reference="netz_hachama",
+    )
+
+    # Misheyakir (earliest tallit and tefillin)
+    MISHEYAKIR_10_2_DEGREES = ZmanBaseConfig(
+        name="talit_and_tefillin",
+        measurement_type=MeasurementType.DEGREES,
+        value=10.2,
+        reference="netz_hachama",
+    )
+    MISHEYAKIR_11_DEGREES = ZmanBaseConfig(
         name="talit_and_tefillin",
         measurement_type=MeasurementType.DEGREES,
         value=11.0,
         reference="netz_hachama",
-    ),
+    )
+    MISHEYAKIR_11_5_DEGREES = ZmanBaseConfig(
+        name="talit_and_tefillin",
+        measurement_type=MeasurementType.DEGREES,
+        value=11.5,
+        reference="netz_hachama",
+    )
+
+    # Tzeit HaKochavim (nightfall / end of fast / end of Shabbat & Yom Tov)
+    TZEIT_6_45_DEGREES = ZmanBaseConfig(
+        name="tset_hakohavim_tsom",
+        measurement_type=MeasurementType.DEGREES,
+        value=6.45,
+        reference="shkia",
+    )
+    TZEIT_7_083_DEGREES = ZmanBaseConfig(
+        name="tset_hakohavim_shabbat",
+        measurement_type=MeasurementType.DEGREES,
+        value=7.083,
+        reference="shkia",
+    )
+    TZEIT_8_5_DEGREES = ZmanBaseConfig(
+        name="tset_hakohavim_shabbat",
+        measurement_type=MeasurementType.DEGREES,
+        value=8.5,
+        reference="shkia",
+    )
+    TZEIT_40_MINUTES = ZmanBaseConfig(
+        name="tset_hakohavim_shabbat",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=40.0,
+        reference="shkia",
+    )
+    TZEIT_42_MINUTES = ZmanBaseConfig(
+        name="tset_hakohavim_shabbat",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=42.0,
+        reference="shkia",
+    )
+    TZEIT_50_MINUTES = ZmanBaseConfig(
+        name="tset_hakohavim_shabbat",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=50.0,
+        reference="shkia",
+    )
+    TZEIT_72_MINUTES = ZmanBaseConfig(
+        name="tset_hakohavim_shabbat",
+        measurement_type=MeasurementType.FIXED_MINUTES,
+        value=72.0,
+        reference="shkia",
+    )
+    TZEIT_RABEINU_TAM = ZmanBaseConfig(
+        name="tset_hakohavim_shabbat",
+        measurement_type=MeasurementType.PROPORTIONAL_HOURS,
+        value=1.2,
+        reference="shkia",
+    )
+
+    @classmethod
+    def all(cls) -> dict[str, ZmanBaseConfig]:
+        """Return a mapping of all built-in preset identifiers to configs."""
+        return {
+            key.lower(): value
+            for key, value in cls.__dict__.items()
+            if isinstance(value, ZmanBaseConfig)
+        }
+
+    @classmethod
+    def for_zman(cls, zman_name: str) -> dict[str, ZmanBaseConfig]:
+        """Return built-in presets that target a given zman name."""
+        return {
+            key: config for key, config in cls.all().items() if config.name == zman_name
+        }
+
+
+DEFAULT_ZMANIM_CONFIGS: tuple[ZmanBaseConfig, ...] = (
+    ZmanPresets.ALOT_16_1_DEGREES,
+    ZmanPresets.MISHEYAKIR_11_DEGREES,
     ZmanBaseConfig(
         name="netz_hachama",
         measurement_type=MeasurementType.SOLAR_EVENT,
@@ -144,18 +261,8 @@ DEFAULT_ZMANIM_CONFIGS: tuple[ZmanBaseConfig, ...] = (
         measurement_type=MeasurementType.SOLAR_EVENT,
         reference="sunset",
     ),
-    ZmanBaseConfig(
-        name="tset_hakohavim_tsom",
-        measurement_type=MeasurementType.DEGREES,
-        value=6.45,
-        reference="shkia",
-    ),
-    ZmanBaseConfig(
-        name="tset_hakohavim_shabbat",
-        measurement_type=MeasurementType.DEGREES,
-        value=8.5,
-        reference="shkia",
-    ),
+    ZmanPresets.TZEIT_6_45_DEGREES,
+    ZmanPresets.TZEIT_8_5_DEGREES,
     ZmanBaseConfig(
         name="tset_hakohavim",
         measurement_type=MeasurementType.PROPORTIONAL_MINUTES,
